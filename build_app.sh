@@ -23,7 +23,11 @@ echo "🚀 Building $PROJECT_NAME v$VERSION (Apple Silicon)"
 fetch_tool() {
     local name="$1" url="$2" sha="$3"
     [ -f "bin/$name" ] && return 0
-    echo "⬇️  Downloading $name…"
+    # Always brace an expansion that is immediately followed by a multi-byte
+    # character. macOS ships bash 3.2, which in a UTF-8 locale folds those bytes
+    # into the variable name and then aborts under `set -u`. Braces make the
+    # boundary explicit in every locale and bash version.
+    echo "⬇️  Downloading ${name}…"
     mkdir -p bin
     local zip="bin/$name.zip"
     curl -fL --retry 3 "$url" -o "$zip"
