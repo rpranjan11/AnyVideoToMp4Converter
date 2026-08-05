@@ -15,7 +15,19 @@ bin/
 # Local environment
 .env
 .venv
+.venv-build/
 env/
 venv/
 pip-log.txt
 pip-delete-this-directory.txt
+
+# Test artifacts
+tests/fixtures/generated/
+.pytest_cache/
+
+# Local sample media (never commit — large binaries, local testing only)
+/sample/
+sample/
+
+# Local editor/agent config (contains machine-specific paths)
+.claude/
