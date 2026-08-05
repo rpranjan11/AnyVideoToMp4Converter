@@ -1,0 +1,119 @@
+name: CI
+
+on:
+  push:
+    # Release branches need CI too — without them a release branch can never be
+    # verified before it is merged, and only the tag push would ever build.
+    branches: [main, "release/**", "hotfix/**"]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: "3.11"
+  # Match a real user's Mac. The runner leaves the locale unset, which hid a
+  # bash 3.2 parsing bug in build_app.sh that anyone with a normal UTF-8
+  # terminal would have hit.
+  LANG: en_US.UTF-8
+  LC_ALL: en_US.UTF-8
+
+jobs:
+  test:
+    name: Tests and static checks
+    runs-on: macos-14          # Apple Silicon, matching the release target
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt pyflakes
+
+      - name: Static checks
+        run: |
+          python -m pyflakes app tools tests
+          python -m compileall -q app tools
+
+      - name: Shell checks
+        run: |
+          # Syntax, under the same bash the release build uses.
+          /bin/bash -n build_app.sh
+          echo "build_app.sh parses under $(/bin/bash --version | head -1)"
+          # Guard the bash 3.2 UTF-8 expansion bug. Written in Python because BSD
+          # grep (macOS and these runners) ignores \x escapes in bracket
+          # expressions, so a grep-based check behaves differently here than under
+          # GNU grep.
+          python tools/check_shell_portability.py build_app.sh
+
+      - name: Unit tests
+        run: python -m pytest -m "not integration" -q
+
+      # The integration suite drives the real bundled ffmpeg, so fetch it first.
+      - name: Cache ffmpeg binaries
+        id: cache-ffmpeg
+        uses: actions/cache@v4
+        with:
+          path: bin
+          key: ffmpeg-8.0-arm64-v1
+
+      - name: Download ffmpeg and ffprobe
+        run: ./build_app.sh --binaries-only     # no-op when the cache restored them
+
+      - name: Integration tests (real ffmpeg)
+        run: python -m pytest -m integration -q
+
+  build:
+    name: Build macOS app
+    runs-on: macos-14
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install create-dmg
+        run: brew install create-dmg
+
+      - name: Build .app, .dmg and .zip
+        run: ./build_app.sh
+
+      - name: Verify the bundle
+        run: |
+          APP="dist/AnyVideoToMp4Converter.app"
+          test -d "$APP" || { echo "app bundle missing"; exit 1; }
+          test -f "$APP/Contents/Resources/AppIcon.icns" || { echo "icon missing"; exit 1; }
+          test -x "$APP/Contents/Frameworks/bin/ffmpeg" || { echo "ffmpeg missing"; exit 1; }
+          test -x "$APP/Contents/Frameworks/bin/ffprobe" || { echo "ffprobe missing"; exit 1; }
+          VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" \
+                    "$APP/Contents/Info.plist")
+          DECLARED=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' app/__init__.py)
+          echo "bundle version: $VERSION (source declares $DECLARED)"
+          [ "$VERSION" = "$DECLARED" ] || { echo "version mismatch"; exit 1; }
+          codesign --verify --deep "$APP"
+
+      - name: Guard against shipping sample media
+        run: |
+          if git ls-files | grep -qiE '^sample/|\.dmg$|\.zip$|\.mp4$|\.mkv$'; then
+            echo "media or archives are tracked in git"; exit 1
+          fi
+          echo "no sample media or archives tracked"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AnyVideoToMp4Converter-macos
+          path: |
+            dist/*.dmg
+            dist/*.zip
+          if-no-files-found: error
+          retention-days: 14
