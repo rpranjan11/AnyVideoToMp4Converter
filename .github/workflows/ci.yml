@@ -2,7 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    # Release branches need CI too — without them a release branch can never be
+    # verified before it is merged, and only the tag push would ever build.
+    branches: [main, "release/**", "hotfix/**"]
     tags: ["v*"]
   pull_request:
     branches: [main]
