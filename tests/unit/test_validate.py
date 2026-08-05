@@ -1,5 +1,4 @@
 """Output compliance gate — every rule here maps to a real HTML5 failure."""
-import json
 import struct
 
 import pytest

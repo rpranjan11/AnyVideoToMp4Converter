@@ -3,10 +3,29 @@
 All notable changes to this project are documented here.
 This project follows [Semantic Versioning](https://semver.org/).
 
-## [1.1.0] — 2026-08-05
+## [2.0.0] — 2026-08-05
 
-A ground-up rework of the conversion engine. The app's purpose is now specific:
-produce MP4 files that play **and seek correctly in web browsers**.
+A ground-up rework of the application. The purpose is now specific: produce MP4
+files that play **and seek correctly in web browsers**.
+
+This is a major version because the architecture, the output contract and the
+conversion behaviour all changed. A single 279-line script became a modular,
+tested package built around a decision engine; output is now defined by what
+browsers can decode rather than by what the source happened to contain; and
+audio codecs that previously survived untouched (AC-3, E-AC-3, DTS, TrueHD) are
+now always converted. Files produced by 1.x are not affected, but the same input
+will convert differently.
+
+### Architecture
+
+- Restructured into an `app/` package with clear seams: **analysis decides,
+  command_builder expresses, runner executes, validate verifies.** Each stage is
+  pure or independently testable, and the strategy shown in the interface is the
+  same object that produces the FFmpeg command, so the two cannot disagree.
+- New pure decision engine, a queue engine with a documented state machine, a
+  process runner owning one FFmpeg lifecycle, and a compliance validator.
+- 241 automated tests, static checks, and a CI workflow that builds the app and
+  refuses to let sample media or archives enter the repository.
 
 ### Highlights
 
@@ -20,6 +39,9 @@ produce MP4 files that play **and seek correctly in web browsers**.
 - **Automatic compatibility validation.** Every output is re-probed before it is
   published and rejected if it would not play correctly.
 - **True pause and resume**, per-file, with the queue continuing around a paused job.
+- **Production packaging**: application icon, standard drag-to-Applications DMG
+  with a custom volume icon and installation instructions, and `onedir` bundling
+  that removes the 51 MB unpack on every launch.
 
 ### Added
 

@@ -171,7 +171,7 @@ class TestChannelLayout:
     def test_standard_layout_is_pinned(self, channels, layout):
         plan = build_command(media(vid(), aud(1, "eac3", channels, profile="")),
                              CAPS_NO_VT, FF, TMP)
-        assert (f"-ch_layout:a:0", layout) in pairs(plan.argv)
+        assert ("-ch_layout:a:0", layout) in pairs(plan.argv)
 
     def test_side_layout_is_normalised(self):
         plan = build_command(

@@ -3,7 +3,7 @@ import pytest
 
 from app.analysis import (
     Strategy, analyze, audio_is_web_safe, display_codec, dynamic_range_of,
-    is_aac_lc, video_is_web_safe,
+    video_is_web_safe,
 )
 from app.command_builder import build_command
 from app.ffmpeg_locator import Caps
