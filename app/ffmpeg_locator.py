@@ -60,8 +60,57 @@ def locate() -> Binaries:
 
 _caps_cache: Optional[Caps] = None
 
+PROBE_TIMEOUT_S = 30
 
-def detect_caps(binaries: Binaries) -> Caps:
+
+def reset_caps_cache() -> None:
+    """Forget the detected capabilities (tests re-detect with different fakes)."""
+    global _caps_cache
+    _caps_cache = None
+
+
+def _encode_probe(ffmpeg: str, source: list[str], codec_args: list[str]) -> bool:
+    """Encode a fraction of a second of synthetic media and report whether the
+    encoder actually worked.
+
+    Being listed by `ffmpeg -encoders` only means the encoder was compiled in, not
+    that it can run here. A virtualised Mac (CI runners, some VMs) lists
+    h264_videotoolbox and then fails at session creation with
+    "Error setting bitrate property: -12900". Trusting the list produced a failed
+    first attempt for every file and a slow software retry; probing once at
+    startup costs ~100ms and lets the very first conversion pick the right path.
+    """
+    argv = [ffmpeg, "-hide_banner", "-nostdin", "-v", "error", *source,
+            *codec_args, "-f", "null", "-"]
+    try:
+        r = subprocess.run(argv, capture_output=True, text=True,
+                           errors="replace", timeout=PROBE_TIMEOUT_S)
+    except (OSError, subprocess.SubprocessError) as e:
+        log.warning("encoder probe could not run: %s", e)
+        return False
+    if r.returncode != 0:
+        log.info("encoder probe failed (%s): %s", " ".join(codec_args),
+                 (r.stderr or "").strip().splitlines()[-1:] or "no output")
+    return r.returncode == 0
+
+
+_VIDEO_SOURCE = ["-f", "lavfi", "-i", "color=c=black:s=128x128:r=25:d=0.5"]
+_AUDIO_SOURCE = ["-f", "lavfi", "-i", "sine=frequency=440:duration=0.5"]
+
+
+def _probe_videotoolbox(ffmpeg: str, arch: str) -> tuple[bool, bool]:
+    """Return (usable, constant_quality). Mirrors the real encode flags."""
+    base = ["-c:v", "h264_videotoolbox", "-allow_sw", "1", "-profile:v", "high",
+            "-frames:v", "5"]
+    if arch == "arm64" and _encode_probe(ffmpeg, _VIDEO_SOURCE, base + ["-q:v", "65"]):
+        return True, True
+    # Constant quality is Apple-Silicon only; fall back to the bitrate ladder.
+    if _encode_probe(ffmpeg, _VIDEO_SOURCE, base + ["-b:v", "1M"]):
+        return True, False
+    return False, False
+
+
+def detect_caps(binaries: Binaries, probe: bool = True) -> Caps:
     global _caps_cache
     if _caps_cache is not None:
         return _caps_cache
@@ -77,12 +126,31 @@ def detect_caps(binaries: Binaries) -> Caps:
         log.error("encoder detection failed: %s", e)
 
     arch = platform.machine()
+    vt_listed = " h264_videotoolbox " in raw
+    aac_at_listed = " aac_at " in raw
+
+    if vt_listed and probe:
+        vt_usable, vt_cq = _probe_videotoolbox(binaries.ffmpeg, arch)
+        if not vt_usable:
+            log.warning("h264_videotoolbox is present but not usable here; "
+                        "the software encoder will be used")
+    else:
+        vt_usable, vt_cq = vt_listed, (vt_listed and arch == "arm64")
+
+    aac_at_usable = aac_at_listed
+    if aac_at_listed and probe:
+        aac_at_usable = _encode_probe(
+            binaries.ffmpeg, _AUDIO_SOURCE, ["-c:a", "aac_at", "-b:a", "128k"])
+        if not aac_at_usable:
+            log.warning("aac_at is present but not usable here; "
+                        "the native AAC encoder will be used")
+
     caps = Caps(
         arch=arch,
-        has_vt_h264=" h264_videotoolbox " in raw,
-        has_aac_at=" aac_at " in raw,
+        has_vt_h264=vt_usable,
+        has_aac_at=aac_at_usable,
         has_libx264=" libx264 " in raw,
-        vt_constant_quality=(" h264_videotoolbox " in raw and arch == "arm64"),
+        vt_constant_quality=vt_cq,
         encoders_raw=raw,
     )
     log.info(
