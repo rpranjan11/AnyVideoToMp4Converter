@@ -296,3 +296,59 @@ class TestBuilderUsesEngine:
         a = analyze(m, CAPS)
         plan = build_command(m, CAPS, FF, TMP, analysis=a)
         assert plan.analysis is a
+
+
+class TestKeyframeDensityGatesCopying:
+    """A stream can be perfectly decodable H.264 and still be unusable as a copy:
+    copying preserves the source's keyframe spacing, and a browser can only seek
+    to a keyframe. Blu-ray and WEB-DL rips routinely carry a 10s GOP.
+
+    Regression: such a file was copied by the engine and then discarded by the
+    validator, because only the validator knew about the limit.
+    """
+
+    def test_sparse_keyframes_force_a_re_encode(self):
+        m = media(vid(), aud())
+        m.max_keyframe_gap_s = 10.0
+        a = analyze(m, CAPS)
+        assert a.strategy is Strategy.FULL or a.video_action == "transcode"
+        assert not a.video_compatible
+        assert any("keyframes" in b for b in a.blockers)
+
+    def test_dense_keyframes_still_copy(self):
+        m = media(vid(), aud())
+        m.max_keyframe_gap_s = 2.0
+        a = analyze(m, CAPS)
+        assert a.video_action == "copy"
+        assert a.strategy is Strategy.REMUX
+
+    def test_unmeasured_keyframes_do_not_block_copying(self):
+        m = media(vid(), aud())
+        m.max_keyframe_gap_s = None
+        assert analyze(m, CAPS).video_action == "copy"
+
+    def test_threshold_is_shared_with_the_validator(self):
+        from app.analysis import MAX_KEYFRAME_GAP_S
+        import app.validate as v
+        assert v.MAX_KEYFRAME_GAP_S is MAX_KEYFRAME_GAP_S, \
+            "engine and validator must judge by the same limit"
+
+    def test_exactly_at_the_limit_is_acceptable(self):
+        from app.analysis import MAX_KEYFRAME_GAP_S
+        m = media(vid(), aud())
+        m.max_keyframe_gap_s = MAX_KEYFRAME_GAP_S
+        assert analyze(m, CAPS).video_action == "copy"
+
+    def test_reason_is_explained_to_the_user(self):
+        m = media(vid(), aud())
+        m.max_keyframe_gap_s = 10.0
+        a = analyze(m, CAPS)
+        reason = next(d.reason for d in a.decisions if d.kind == "video")
+        assert "10.0s" in reason and "seeking" in reason
+
+    def test_keyframes_do_not_affect_already_incompatible_video(self):
+        m = media(vid(codec="hevc"), aud())
+        m.max_keyframe_gap_s = 10.0
+        a = analyze(m, CAPS)
+        assert a.video_action == "transcode"
+        assert any("HEVC" in b for b in a.blockers)

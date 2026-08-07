@@ -51,6 +51,17 @@ SDR_420_8BIT = {"yuv420p", "yuvj420p"}
 WEB_SAFE_H264_PROFILES = {"constrained baseline", "baseline", "main", "high"}
 MAX_AUDIO_CHANNELS = 6
 
+# Longest acceptable gap between keyframes. A browser can only seek to a
+# keyframe, so this is the real seek granularity of the output.
+#
+# This single constant is shared by the decision engine and the validator on
+# purpose. When only the validator knew about it, a source that was already
+# browser-safe H.264 but carried a 10s GOP (typical of Blu-ray and WEB-DL rips)
+# was copied by the engine and then rejected by the validator — the two
+# disagreed and a perfectly convertible file was discarded. Copying is only
+# valid when the copy can honour every promise the output makes.
+MAX_KEYFRAME_GAP_S = 4.0
+
 CODEC_NAMES = {
     "h264": "H.264", "hevc": "HEVC", "vp9": "VP9", "vp8": "VP8", "av1": "AV1",
     "mpeg4": "MPEG-4", "mpeg2video": "MPEG-2", "prores": "ProRes", "vc1": "VC-1",
@@ -154,7 +165,15 @@ def audio_is_web_safe(a: StreamInfo) -> tuple[bool, str]:
     return True, ""
 
 
-def video_is_web_safe(v: StreamInfo) -> tuple[bool, str]:
+def video_is_web_safe(v: StreamInfo,
+                      max_keyframe_gap_s: Optional[float] = None) -> tuple[bool, str]:
+    """Can this video stream be copied as-is?
+
+    `max_keyframe_gap_s` is the measured spacing of the source's keyframes. A
+    stream may be a perfectly decodable H.264 and still be unusable as a copy,
+    because copying preserves its keyframe structure and a browser can only seek
+    to a keyframe.
+    """
     if v.codec != "h264":
         return False, f"{display_codec(v.codec)} has no browser decoder"
     if v.color_trc in HDR_TRCS:
@@ -164,6 +183,10 @@ def video_is_web_safe(v: StreamInfo) -> tuple[bool, str]:
     prof = (v.profile or "").strip().lower()
     if prof and prof not in WEB_SAFE_H264_PROFILES:
         return False, f"H.264 {v.profile} is not a browser-decodable profile"
+    if max_keyframe_gap_s is not None and max_keyframe_gap_s > MAX_KEYFRAME_GAP_S:
+        return False, (f"keyframes are {max_keyframe_gap_s:.1f}s apart; "
+                       f"re-encoding for responsive seeking "
+                       f"(want <= {MAX_KEYFRAME_GAP_S:.0f}s)")
     return True, ""
 
 
@@ -220,7 +243,7 @@ def analyze(media: MediaInfo, caps: Caps, force_software: bool = False) -> Conve
     a.bit_depth = v.bit_depth
     a.pix_fmt = v.pix_fmt
     a.dynamic_range = dynamic_range_of(v)
-    ok, why = video_is_web_safe(v)
+    ok, why = video_is_web_safe(v, media.max_keyframe_gap_s)
     a.video_compatible = ok
 
     if ok:

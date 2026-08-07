@@ -1,6 +1,6 @@
 # Architecture
 
-AnyVideoToMp4Converter is a macOS desktop app that converts arbitrary video into
+AnyVideoToWebMp4Converter is a macOS desktop app that converts arbitrary video into
 web-ready MP4. This document describes how it is built. For *why* each conversion
 path is chosen, see [DECISION_ENGINE.md](DECISION_ENGINE.md).
 
@@ -176,7 +176,7 @@ refuses to expose — Safari and iOS play the file silently.
 
 ## 9. Logging
 
-Rotating log at `~/Library/Logs/AnyVideoToMp4Converter/app.log` (2 MB × 5).
+Rotating log at `~/Library/Logs/AnyVideoToWebMp4Converter/app.log` (2 MB × 5).
 
 Production level is **INFO** — roughly 145 bytes per line, a handful of lines per
 job. Full ffmpeg command lines are ~765 bytes each and, when logged for every job,

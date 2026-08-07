@@ -287,14 +287,14 @@ class QueueManager:
             log.info("canceled %s (was %s)", job.name, prev.value)
 
     def retry_job(self, job_id: str):
+        """Start over. Cancelled jobs are retriable too — the user asked for the
+        work, then changed their mind, and may change it back."""
         with self._cond:
             job = self._jobs.get(job_id)
-            if job is None or job.state != JobState.ERROR:
+            if job is None or job.state not in (JobState.ERROR, JobState.CANCELED):
                 return
             job.attempt += 1
-            job.error = None
-            job.progress = Progress()
-            job.finished_at = None
+            job.reset_attempt_state()
             if job.media is not None:
                 job.state = JobState.READY
             else:
@@ -389,14 +389,11 @@ class QueueManager:
         }
 
     def _start_job_locked(self, job: Job):
+        # Each attempt starts from a clean slate, so nothing from an earlier
+        # attempt (or from before a pause) can linger in the UI.
+        job.reset_attempt_state()
         job.dest = resolve_destination(job.path, self._reserved_dests(job.id))
         job.temp = temp_for(job.dest, job.id)
-        # Each attempt starts with a clean slate: warnings and errors describe the
-        # run in progress, so stale messages from an earlier attempt (or from
-        # before a pause) never linger in the UI.
-        job.warnings = []
-        job.error = None
-        job.vtt_files = []
         try:
             job.plan = build_command(
                 job.media, self._caps, self._binaries.ffmpeg, job.temp,
@@ -711,6 +708,7 @@ class QueueManager:
             for j in self._jobs.values():
                 j.sent_analysis_key = ""
                 j.sent_report_key = ""
+                j.sent_error_key = ""
             self._push_seq += 1
             order = list(self._order)
             base = {
@@ -778,7 +776,7 @@ class QueueManager:
             "can_pause": state == JobState.CONVERTING and not j.validating,
             "can_resume": state == JobState.PAUSED,
             "can_cancel": state not in TERMINAL_STATES,
-            "can_retry": state == JobState.ERROR,
+            "can_retry": state in (JobState.ERROR, JobState.CANCELED),
             "can_remove": state in TERMINAL_STATES,
             "can_open": state == JobState.DONE,
         }
@@ -796,35 +794,42 @@ class QueueManager:
                 f"{m.audio_streams[0].codec}" + (f" ×{n_audio}" if n_audio > 1 else "")
                 if n_audio else "no audio"
             )
-        if j.state == JobState.DONE:
-            # size is stat-ed once at completion, not on every push: a push can
-            # carry 150 finished jobs and stat() on a network volume is not cheap.
-            if j.size_out:
-                d["size_out"] = j.size_out
-            d["vtt_files"] = [os.path.basename(p) for p in j.vtt_files]
-        if j.error is not None:
-            d["error"] = {
+        # size is stat-ed once at completion, not on every push: a push can carry
+        # 150 finished jobs and stat() on a network volume is not cheap. Sent
+        # unconditionally so a retry visibly clears the previous result.
+        d["size_out"] = j.size_out
+        d["vtt_files"] = [os.path.basename(p) for p in j.vtt_files]
+
+        # The fields below are sent only when they change, because progress ticks
+        # re-dirty a job several times a second and these are the expensive parts
+        # of the payload. A *cleared* field must still be sent, as an explicit
+        # null: the UI merges deltas, so simply dropping a key is
+        # indistinguishable from "unchanged" and leaves the old value on screen.
+        # That is precisely how an error from a previous attempt used to survive
+        # a retry.
+        err_key = ("" if j.error is None else
+                   f"{j.error.code}|{j.error.message}|{j.error.detail_tail[:120]}")
+        if err_key != j.sent_error_key:
+            j.sent_error_key = err_key
+            d["error"] = None if j.error is None else {
                 "code": j.error.code,
                 "message": j.error.message,
                 "detail": j.error.detail_tail,
             }
 
-        # Heavy blocks: the analysis is fixed once probed and the report once
-        # validated, but progress ticks re-dirty the job several times a second.
-        # Send each only when it actually changes; the UI merges deltas, so an
-        # omitted key keeps its previous value.
         analysis = self._analysis_payload(j)
-        if analysis is not None:
-            key = f"{analysis['strategy']}|{analysis['encoder']}|{analysis['video']}"
-            if key != j.sent_analysis_key:
-                j.sent_analysis_key = key
-                d["analysis"] = analysis
+        an_key = ("" if analysis is None else
+                  f"{analysis['strategy']}|{analysis['encoder']}|{analysis['video']}")
+        if an_key != j.sent_analysis_key:
+            j.sent_analysis_key = an_key
+            d["analysis"] = analysis
+
         report = self._report_payload(j)
-        if report is not None:
-            key = str(len(report)) + "".join("1" if r["ok"] else "0" for r in report)
-            if key != j.sent_report_key:
-                j.sent_report_key = key
-                d["report"] = report
+        rep_key = ("" if report is None else
+                   str(len(report)) + "".join("1" if r["ok"] else "0" for r in report))
+        if rep_key != j.sent_report_key:
+            j.sent_report_key = rep_key
+            d["report"] = report
         return d
 
     @staticmethod

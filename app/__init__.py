@@ -1,2 +1,2 @@
-__version__ = "2.0.0"
-APP_NAME = "AnyVideoToMp4Converter"
+__version__ = "2.0.1"
+APP_NAME = "AnyVideoToWebMp4Converter"

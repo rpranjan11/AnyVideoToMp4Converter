@@ -15,6 +15,11 @@ log = logging.getLogger("avc")
 TEMP_REGISTRY_PATH = os.path.expanduser(
     f"~/Library/Application Support/{APP_NAME}/temp_registry.json"
 )
+# Pre-rename location (<= 2.0.0). Swept as well, so temp files left behind by a
+# crash under the old name are still cleaned up after upgrading.
+LEGACY_TEMP_REGISTRY_PATH = os.path.expanduser(
+    "~/Library/Application Support/AnyVideoToMp4Converter/temp_registry.json"
+)
 
 
 def resolve_destination(input_path: str, reserved: Optional[Iterable[str]] = None) -> str:
@@ -97,13 +102,23 @@ class TempRegistry:
             self._persist()
 
     def sweep_orphans(self):
-        """Delete temp files left behind by a crash/force-quit. Call once at startup."""
+        """Delete temp files left behind by a crash/force-quit. Call once at startup.
+
+        Also sweeps the pre-rename registry, so files orphaned by a crash under
+        the old application name are still cleaned up after upgrading.
+        """
         stale = []
-        try:
-            with open(self._path, "r", encoding="utf-8") as f:
-                stale = json.load(f)
-        except (OSError, ValueError):
-            stale = []
+        sources = [self._path]
+        if self._path == TEMP_REGISTRY_PATH:
+            sources.append(LEGACY_TEMP_REGISTRY_PATH)
+        for src in sources:
+            try:
+                with open(src, "r", encoding="utf-8") as f:
+                    entries = json.load(f)
+                if isinstance(entries, list):
+                    stale.extend(entries)
+            except (OSError, ValueError):
+                continue
         removed = 0
         for t in stale:
             try:

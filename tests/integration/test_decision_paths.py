@@ -185,3 +185,60 @@ class TestSeekVerificationOnRealOutput:
         assert rep.video_codec == "h264"
         assert rep.audio_codecs == ["AAC-LC"]
         assert all(ok for ok, _ in rep.report_lines()), rep.report_lines()
+
+
+class TestSparseKeyframeSource:
+    """Regression for the Oppenheimer failure.
+
+    A Blu-ray rip that is already browser-safe H.264 but carries a ~10s GOP used
+    to be stream-copied and then discarded by the validator, because only the
+    validator knew keyframe spacing mattered. The engine must now re-encode it.
+    """
+
+    def test_sparse_keyframes_are_re_encoded_and_pass_validation(self, fixtures,
+                                                                 tmp_path, caps):
+        src = fixtures["sparse_kf"]
+        info = ffprobe_json(src)
+        v = next(s for s in info["streams"] if s["codec_type"] == "video")
+        assert v["codec_name"] == "h264", "fixture must already be H.264"
+        assert v["profile"].lower() in ("high", "main", "baseline",
+                                        "constrained baseline")
+
+        media = probe(src, FFPROBE)
+        assert media.max_keyframe_gap_s and media.max_keyframe_gap_s > 4.0, \
+            f"fixture should have sparse keyframes, got {media.max_keyframe_gap_s}"
+
+        a = analyze(media, caps)
+        assert a.video_action == "transcode", \
+            "copying would preserve the unusable keyframe spacing"
+        assert any("keyframes" in b for b in a.blockers)
+
+        _, plan, dest, _ = convert(src, tmp_path, caps)
+        assert plan.video_mode in ("vt", "x264")
+
+        report = validate_output(dest, FFPROBE, media)
+        assert report.ok, report.problems
+        assert report.seekable
+        assert report.faststart
+        assert report.max_keyframe_gap_s <= 4.0
+        assert report.video_codec == "h264"
+        assert report.audio_codecs == ["AAC-LC"]
+
+    def test_audio_is_still_copied_when_it_is_already_fine(self, fixtures,
+                                                          tmp_path, caps):
+        """Re-encoding the video must not drag the audio along with it."""
+        media = probe(fixtures["sparse_kf"], FFPROBE)
+        a = analyze(media, caps)
+        assert a.strategy is Strategy.VIDEO_ONLY
+        _, plan, dest, _ = convert(fixtures["sparse_kf"], tmp_path, caps)
+        assert plan.audio_modes == ["copy"]
+
+    def test_dense_keyframe_source_still_remuxes(self, fixtures, tmp_path, caps):
+        """The fast path must survive: a compatible file with normal keyframes
+        is still copied, not needlessly re-encoded."""
+        media = probe(fixtures["h264aac"], FFPROBE)
+        a = analyze(media, caps)
+        assert a.video_action == "copy"
+        _, plan, dest, _ = convert(fixtures["h264aac"], tmp_path, caps)
+        assert plan.video_mode == "copy"
+        assert validate_output(dest, FFPROBE, media).ok

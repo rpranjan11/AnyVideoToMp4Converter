@@ -3,6 +3,56 @@
 All notable changes to this project are documented here.
 This project follows [Semantic Versioning](https://semver.org/).
 
+## [2.0.1] — 2026-08-07
+
+Bug-fix release following 2.0.0. The application is now named
+**AnyVideoToWebMp4Converter**.
+
+### Fixed
+
+- Fixed H.264 sources with sparse keyframes being incorrectly stream-copied and
+  subsequently rejected by the web-compatibility validator. Such a file — a
+  typical Blu-ray or WEB-DL rip carrying a ~10 s GOP — is browser-decodable, so
+  the video was copied; but copying preserves the source's keyframe structure,
+  and the validator then discarded the result for keyframes being too far apart
+  to seek through. A convertible file was thrown away.
+- Conversion analysis now considers keyframe spacing before deciding whether
+  H.264 video can be copied. Spacing is measured while probing (a bounded read;
+  27–87 ms even on a 4 GB source) and the engine and the validator share a single
+  threshold, so they can no longer disagree. The validator itself was not
+  relaxed.
+- Fixed stale error messages remaining visible after retrying failed conversions.
+  Delta payloads omitted a field once it was cleared, and the interface merges
+  deltas, so a dropped key was indistinguishable from an unchanged one and the
+  previous error stayed on screen. Cleared fields are now sent as explicit nulls.
+- Retry/cancel/restart now correctly resets attempt-specific state: error,
+  warnings, compatibility report, progress, speed, ETA, output size and the
+  subtitle list are all cleared when an attempt begins. Cancelled jobs can be
+  retried, which previously was not possible.
+- Renamed the application to **AnyVideoToWebMp4Converter** — bundle, Info.plist,
+  DMG and ZIP names, window title, installer instructions, logs and support
+  directory. Settings are carried over from the previous location on first
+  launch, and temp files orphaned under the old name are still swept.
+
+### Note on conversion times
+
+H.264 sources with excessive keyframe spacing may now require re-encoding to
+guarantee smooth browser seeking. Where such a file was previously remuxed in
+seconds, it is now encode-bound: a 3-hour Blu-ray rip went from roughly a minute
+to about twenty. This is deliberate — a file that can only be seeked in
+10-second jumps does not meet the application's browser-first objective. Sources
+whose keyframes are already close enough together are still remuxed at disk
+speed, unchanged.
+
+### Tests
+
+291 passing, up from 264. New coverage for the keyframe-density decision, a
+sparse-keyframe integration fixture, attempt-state reset across every retry path
+(failure, validation failure, cancellation and repeated failures), and settings
+migration from the pre-rename location.
+
+---
+
 ## [2.0.0] — 2026-08-05
 
 A ground-up rework of the application. The purpose is now specific: produce MP4
@@ -60,7 +110,7 @@ will convert differently.
   elapsed and ETA, plus overall queue progress.
 - HDR (PQ / HLG) sources are tone-mapped to SDR BT.709 rather than washed out.
 - Automatic software-encoder fallback when VideoToolbox fails, with no user action.
-- Rotating log at `~/Library/Logs/AnyVideoToMp4Converter/app.log`.
+- Rotating log at `~/Library/Logs/AnyVideoToWebMp4Converter/app.log`.
 - Application icon, polished DMG installer with drag-to-Applications layout, and
   installation instructions in the disk image.
 - `ARCHITECTURE.md`, `DECISION_ENGINE.md`, and a test suite of 241 tests.

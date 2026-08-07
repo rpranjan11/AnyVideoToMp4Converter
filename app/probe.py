@@ -56,6 +56,45 @@ def _rotation(stream: dict) -> int:
         return 0
 
 
+KEYFRAME_WINDOW_S = 60
+
+
+def measure_keyframe_gap(path: str, ffprobe_path: str,
+                         window_s: int = KEYFRAME_WINDOW_S,
+                         timeout: float = 30.0) -> Optional[float]:
+    """Longest gap between keyframes in the opening `window_s` of video.
+
+    Needed before deciding whether the video can be stream-copied: a copy keeps
+    the source's keyframe structure, and a browser can only seek to a keyframe.
+    Bounded by -read_intervals, so the cost is the same for a short clip and a
+    4GB feature (measured: 27-87ms).
+
+    Returns None when it cannot be determined, which callers treat as "unknown"
+    rather than "bad".
+    """
+    try:
+        r = subprocess.run(
+            [ffprobe_path, "-v", "error", "-select_streams", "v:0",
+             "-show_entries", "packet=pts_time,flags",
+             "-read_intervals", f"%+{window_s}", "-of", "csv=p=0", path],
+            capture_output=True, text=True, timeout=timeout,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    times = []
+    for line in (r.stdout or "").splitlines():
+        parts = line.split(",")
+        if len(parts) >= 2 and "K" in parts[1]:
+            try:
+                times.append(float(parts[0]))
+            except ValueError:
+                pass
+    times.sort()
+    if len(times) < 2:
+        return None                      # too few to say anything useful
+    return max(times[i + 1] - times[i] for i in range(len(times) - 1))
+
+
 def probe(path: str, ffprobe_path: Optional[str], timeout: float = 15.0) -> MediaInfo:
     if not ffprobe_path:
         raise ProbeError("no_ffprobe", "ffprobe binary is not available")
@@ -132,7 +171,7 @@ def probe(path: str, ffprobe_path: Optional[str], timeout: float = 15.0) -> Medi
     except OSError:
         size_bytes = 0
 
-    return MediaInfo(
+    info = MediaInfo(
         path=path,
         size_bytes=size_bytes,
         container=(fmt.get("format_name") or "").split(",")[0],
@@ -141,3 +180,9 @@ def probe(path: str, ffprobe_path: Optional[str], timeout: float = 15.0) -> Medi
         chapter_count=len(data.get("chapters") or []),
         streams=streams,
     )
+    # Only matters when the video might be copied; H.264 is the only codec that
+    # can be, so skip the extra read for everything else.
+    v = info.video_stream
+    if v is not None and v.codec == "h264":
+        info.max_keyframe_gap_s = measure_keyframe_gap(path, ffprobe_path)
+    return info

@@ -53,6 +53,9 @@ class MediaInfo:
     duration_s: Optional[float] = None
     rotation: int = 0
     chapter_count: int = 0
+    # Longest gap between keyframes near the start, or None when not measured.
+    # Decides whether the video can be copied: copying preserves this spacing.
+    max_keyframe_gap_s: Optional[float] = None
     streams: list[StreamInfo] = field(default_factory=list)
 
     @property
@@ -142,6 +145,32 @@ class Job:
     # not re-send them. Live on the Job so they vanish with it (no leak).
     sent_analysis_key: str = ""
     sent_report_key: str = ""
+    sent_error_key: str = ""
+
+    def reset_attempt_state(self) -> None:
+        """Wipe everything produced by a previous attempt.
+
+        The UI merges deltas, so a field that is merely dropped from a payload
+        keeps its old value on screen. Clearing here is only half the job — the
+        payload must also carry an explicit null (see _job_payload).
+
+        The sent_* markers are deliberately NOT touched: they record what the
+        client currently shows, so leaving them intact is what makes the next
+        payload notice the change and emit the null. Zeroing them here would make
+        "cleared" indistinguishable from "never sent" and nothing would be
+        pushed — the original bug, one level down.
+        """
+        self.error = None
+        self.warnings = []
+        self.report = None
+        self.plan = None
+        self.vtt_files = []
+        self.size_out = 0
+        self.progress = Progress()
+        self.temp = ""
+        self.validating = False
+        self.finished_at = None
+        self.started_at = None
     progress: Progress = field(default_factory=Progress)
     error: Optional[ErrorInfo] = None
     warnings: list[str] = field(default_factory=list)

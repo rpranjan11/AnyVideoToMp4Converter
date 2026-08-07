@@ -1,6 +1,6 @@
 <h1 align="center">
   <img src="assets/icon-preview.png" width="112" alt=""><br>
-  AnyVideoToMp4Converter
+  AnyVideoToWebMp4Converter
 </h1>
 
 <p align="center">
@@ -86,7 +86,7 @@ Serve the MP4 from any static host that supports HTTP range requests (S3, CloudF
 
 ## 💾 Installation
 
-1. Download **AnyVideoToMp4Converter.dmg** from [Releases](https://github.com/rpranjan11/AnyVideoToMp4Converter/releases).
+1. Download **AnyVideoToWebMp4Converter.dmg** from [Releases](https://github.com/rpranjan11/AnyVideoToMp4Converter/releases).
 2. Open the DMG and **drag the app onto the Applications folder** shown beside it.
 3. Launch it from Applications.
 4. Installation is complete — you can eject the disk image and delete the downloaded `.dmg`.
@@ -100,8 +100,8 @@ The app is not signed with an Apple Developer ID, so macOS blocks it on first la
 
 1. **Attempt to launch** the app once. When the warning appears, click **Done**.
 2. Open **System Settings** → **Privacy & Security**, scroll to **Security**.
-3. Find *"AnyVideoToMp4Converter was blocked…"*, click **Open Anyway**, enter your password, confirm **Open**.
-4. **Terminal alternative**: `xattr -cr /Applications/AnyVideoToMp4Converter.app`
+3. Find *"AnyVideoToWebMp4Converter was blocked…"*, click **Open Anyway**, enter your password, confirm **Open**.
+4. **Terminal alternative**: `xattr -cr /Applications/AnyVideoToWebMp4Converter.app`
 
 ## ⚡ Performance notes
 
@@ -126,7 +126,7 @@ Reproduce with `tools/benchmark_encoders.py` and `tools/benchmark_concurrency.py
 
 ## ⚙️ Advanced settings
 
-`~/Library/Application Support/AnyVideoToMp4Converter/settings.json`:
+`~/Library/Application Support/AnyVideoToWebMp4Converter/settings.json`:
 
 | Key | Default | Meaning |
 | --- | --- | --- |
@@ -155,7 +155,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
 - **Engine**: FFmpeg 8.0 + FFprobe (arm64 static builds, checksum-pinned)
 - **Bundler**: PyInstaller (onedir)
 - **Pause/Resume**: SIGSTOP/SIGCONT process control
-- **Logs**: `~/Library/Logs/AnyVideoToMp4Converter/app.log`
+- **Logs**: `~/Library/Logs/AnyVideoToWebMp4Converter/app.log`
 
 ## ⚠️ Known limitations
 

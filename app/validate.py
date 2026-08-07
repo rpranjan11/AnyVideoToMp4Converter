@@ -15,7 +15,7 @@ import subprocess
 from dataclasses import dataclass, field
 from typing import Optional
 
-from .analysis import WEB_SAFE_H264_PROFILES, is_aac_lc
+from .analysis import MAX_KEYFRAME_GAP_S, WEB_SAFE_H264_PROFILES, is_aac_lc
 from .models import MediaInfo, StreamInfo
 
 log = logging.getLogger("avc")
@@ -29,7 +29,9 @@ MAX_TOP_LEVEL_BOXES = 64
 
 
 SEEK_SCAN_SECONDS = 90
-MAX_KEYFRAME_GAP_S = 4.0
+# MAX_KEYFRAME_GAP_S is defined in analysis.py and imported above: the engine
+# must decide with the same threshold this validator enforces, or it can produce
+# output it will then reject.
 
 
 @dataclass

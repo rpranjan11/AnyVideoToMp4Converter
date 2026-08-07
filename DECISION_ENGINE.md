@@ -20,11 +20,29 @@ Safari macOS/iOS, Android Chrome, Brave and other Chromium forks) can decode it.
 
 | Stream | Accepted as-is | Rejected, and why |
 | --- | --- | --- |
-| **Video** | H.264 (AVC), profile Constrained Baseline / Baseline / Main / High, 8-bit 4:2:0, SDR | HEVC, VP9, AV1, MPEG-4, ProRes, VC-1 — no browser decoder. High 10 / High 4:2:2 — no browser decodes 10-bit or 4:2:2 H.264. HDR (PQ/HLG) — must be tone-mapped |
+| **Video** | H.264 (AVC), profile Constrained Baseline / Baseline / Main / High, 8-bit 4:2:0, SDR, **keyframes ≤ 4 s apart** | HEVC, VP9, AV1, MPEG-4, ProRes, VC-1 — no browser decoder. High 10 / High 4:2:2 — no browser decodes 10-bit or 4:2:2 H.264. HDR (PQ/HLG) — must be tone-mapped. Sparse keyframes — see below |
 | **Audio** | AAC-LC, ≤ 5.1 channels, with a standard channel layout | AC-3, E-AC-3, DTS, TrueHD — no browser decoder. HE-AAC / HE-AACv2 — AAC but not LC. FLAC, Opus, Vorbis, MP3, PCM — either undecodable in a browser or illegal/unreliable in MP4. Unknown channel layout — AVFoundation hides the track and Safari plays silently |
 | **Subtitles** | *(nothing)* | Browsers cannot render any subtitle format embedded in MP4. Text tracks are extracted to WebVTT sidecars; bitmap tracks (PGS/VobSub) are images and cannot become WebVTT |
 
-Two of these rules were written from measurements, not specifications:
+### Why keyframe spacing decides whether video can be copied
+
+Copying a stream copies its keyframe structure, and a browser can only seek to a
+keyframe. Blu-ray and WEB-DL rips routinely carry a ~10 s GOP, which would make
+the delivered file seekable only in 10-second steps.
+
+This is not a theoretical concern. A 1080p Blu-ray rip that was already H.264
+High / yuv420p was stream-copied by the engine and then **rejected by the
+validator** for keyframes 10.0 s apart — the two components disagreed and a
+perfectly convertible file was discarded. Keyframe spacing is now measured during
+probing (bounded read; 27–87 ms even on a 4 GB file) and feeds the copy decision,
+and both the engine and the validator read the same `MAX_KEYFRAME_GAP_S`, so they
+cannot diverge again.
+
+The cost is real and deliberate: such a file is re-encoded rather than remuxed,
+turning a minute of work into an encode. The alternative — shipping a file that
+only seeks in 10-second jumps — fails the application's stated purpose.
+
+Three of these rules were written from measurements, not specifications:
 
 - **E-AC-3 audio does not fail loudly.** In Chromium, an MP4 whose only audio track
   was E-AC-3 reported `readyState=4` and accepted `currentTime` assignments, but
@@ -44,9 +62,9 @@ Every file lands in exactly one of these:
 
 | Strategy | Video | Audio | Typical input | Cost |
 | --- | --- | --- | --- | --- |
-| **Remux** | copy | copy | MP4/MKV, H.264, AAC-LC | Disk speed — seconds |
+| **Remux** | copy | copy | MP4/MKV, H.264, AAC-LC, dense keyframes | Disk speed — seconds |
 | **Convert audio only** | copy | encode | MKV, H.264, AC-3 / E-AC-3 | Near disk speed |
-| **Convert video only** | encode | copy | MKV, HEVC, AAC-LC | Encode-bound |
+| **Convert video only** | encode | copy | MKV, HEVC, AAC-LC — or H.264 with a ~10s GOP | Encode-bound |
 | **Full conversion** | encode | encode | MKV, HEVC, E-AC-3 Atmos | Encode-bound |
 
 **Measured**: a 30-minute (1811 s) MP4 that was already H.264 + AAC-LC remuxed in

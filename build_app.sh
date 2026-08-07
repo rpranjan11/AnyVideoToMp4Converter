@@ -1,9 +1,9 @@
 #!/bin/bash
-# Build AnyVideoToMp4Converter.app (+ DMG + ZIP) for Apple Silicon.
+# Build AnyVideoToWebMp4Converter.app (+ DMG + ZIP) for Apple Silicon.
 set -euo pipefail
 cd "$(dirname "$0")"
 
-PROJECT_NAME="AnyVideoToMp4Converter"
+PROJECT_NAME="AnyVideoToWebMp4Converter"
 BUNDLE_ID="com.rpranjan11.anyvideotomp4"
 VERSION="$(sed -n 's/^__version__ = "\(.*\)"/\1/p' app/__init__.py)"
 ICON="assets/AppIcon.icns"

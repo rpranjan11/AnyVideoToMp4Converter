@@ -166,6 +166,23 @@ def gen_side_51():
     return out
 
 
+
+def gen_sparse_keyframes():
+    """Browser-safe H.264 carrying a 10s GOP, as Blu-ray and WEB-DL rips do.
+
+    Copying such a stream preserves that spacing, so the output would only be
+    seekable in 10s steps. Regression fixture for the Oppenheimer failure.
+    """
+    out = _p("h264_sparse_keyframes.mkv")
+    if not os.path.exists(out):
+        _run([*_testsrc(24, "320x180"), *_sine(24),
+              "-c:v", "libx264", "-preset", "ultrafast", "-crf", "30",
+              "-pix_fmt", "yuv420p", "-profile:v", "high",
+              "-g", "250", "-keyint_min", "250", "-sc_threshold", "0",
+              "-c:a", "aac", "-profile:a", "aac_low", out])
+    return out
+
+
 def gen_hdr():
     """HEVC 10-bit tagged as HDR10 (PQ / BT.2020) -> must trigger tone mapping."""
     out = _p("hdr_pq.mkv")
@@ -203,6 +220,7 @@ def ensure_all() -> dict:
         "apostrophe": gen_apostrophe(),
         "mpeg4_long": gen_mpeg4_long(),
         "side51": gen_side_51(),
+        "sparse_kf": gen_sparse_keyframes(),
         "hdr": gen_hdr(),
         "rotated": gen_rotated(),
     }

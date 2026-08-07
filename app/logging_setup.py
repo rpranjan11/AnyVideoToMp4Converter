@@ -1,4 +1,4 @@
-"""Rotating file log in ~/Library/Logs/AnyVideoToMp4Converter/app.log."""
+"""Rotating file log in ~/Library/Logs/AnyVideoToWebMp4Converter/app.log."""
 from __future__ import annotations
 
 import logging
