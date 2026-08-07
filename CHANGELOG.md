@@ -3,7 +3,10 @@
 All notable changes to this project are documented here.
 This project follows [Semantic Versioning](https://semver.org/).
 
-## [Unreleased] — 2.1.0
+## [2.1.0] — 2026-08-07
+
+Feature release. Adds optional embedded subtitles for native players; browser
+subtitle delivery is unchanged.
 
 ### Added
 
