@@ -114,6 +114,21 @@ body {
 
 .seg-label { color: var(--text-2); font-size: 12px; }
 
+/* Optional output setting. Two lines: what it does, and — because the
+   distinction matters — that browsers still use the WebVTT sidecars. */
+.opt {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  cursor: pointer;
+  user-select: none;
+  max-width: 260px;
+}
+.opt input { margin: 2px 0 0; flex: none; accent-color: var(--accent); }
+.opt-text { display: flex; flex-direction: column; line-height: 1.25; }
+.opt-label { font-size: 12px; color: var(--text); }
+.opt-sub { font-size: 10.5px; color: var(--text-2); }
+
 .seg {
   display: inline-flex;
   background: var(--gray-soft);
@@ -349,10 +364,15 @@ body {
 .subs {
   font-size: 11.5px;
   color: var(--text-2);
+}
+.subs > div {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* Dimmer than the WebVTT line: it is a bonus for native players, not part of
+   the browser-compatibility guarantee. */
+.subs-native { opacity: 0.8; }
 
 .errbox {
   background: var(--red-soft);

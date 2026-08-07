@@ -3,6 +3,45 @@
 All notable changes to this project are documented here.
 This project follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased] — 2.1.0
+
+### Added
+
+- **Optional embedded subtitles for Apple/native players.** A new toolbar
+  setting, *Also embed subtitles for Apple/native players*, additionally writes
+  text subtitles into the MP4 as `mov_text` (tx3g) so QuickTime, iPhone, iPad and
+  Apple TV list them in their own subtitle menu. **Off by default**, and purely
+  additive: the WebVTT sidecar files are produced byte-for-byte identically
+  whether it is on or off.
+- Browser playback is unchanged and continues to rely on MP4 plus an external
+  WebVTT `<track>`. Embedded MP4 subtitles are **not** browser subtitle support:
+  measured on real engines, Chromium exposes zero text tracks for an embedded
+  `mov_text` track and Safari lists the track but exposes zero cues, while a file
+  carrying both an embedded track and a sidecar renders exactly one subtitle
+  line — the sidecar's. The interface and documentation state this distinction
+  explicitly.
+- Subtitle language metadata is preserved on each embedded track, and text
+  content including non-ASCII characters and basic bold/italic styling survives
+  the conversion to `mov_text`.
+- The post-conversion report now distinguishes WebVTT files generated for browser
+  playback from embedded `mov_text` tracks generated for native players.
+
+### Changed
+
+- The output validator now enforces an allowlist for embedded subtitle codecs:
+  only `mov_text` is accepted, and any other embedded subtitle track fails
+  validation. This is a tightening — subtitle tracks were previously not checked
+  at all, so a TTML/`stpp` track (invisible to browsers *and* reported as
+  `playable=false` by AVFoundation) would have passed. TTML is never written, and
+  WebVTT-in-MP4 is not attempted: the MP4 muxer rejects it outright.
+- Bitmap subtitles (PGS/VobSub) remain skipped and are never embedded.
+
+### Fixed
+
+- Removed three literal NUL bytes from `ui/app.js`, introduced in 2.0.1 as
+  separators inside change-detection keys. They were functionally harmless but
+  made tools treat the file as binary — `grep` silently reported no matches in it.
+
 ## [2.0.1] — 2026-08-07
 
 Bug-fix release following 2.0.0. The application is now named

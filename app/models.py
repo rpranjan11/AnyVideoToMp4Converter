@@ -111,12 +111,28 @@ class SubtitleSidecar:
 
 
 @dataclass
+class EmbeddedSubtitle:
+    """A mov_text (tx3g) track written *inside* the MP4 for native players.
+
+    Never a substitute for a SubtitleSidecar: browsers do not render subtitles
+    embedded in a progressive MP4 (measured — Chromium reports zero text tracks,
+    Safari lists the track but exposes zero cues). Written only when the
+    embed_subtitles setting is on, and always in addition to the WebVTT sidecar.
+    """
+    index: int              # position among the output's subtitle streams
+    source_index: int       # stream index in the source file
+    language: str = "und"
+    codec: str = "mov_text"
+
+
+@dataclass
 class ConversionPlan:
     argv: list[str]
     video_mode: str                   # copy | vt | x264
     audio_modes: list[str] = field(default_factory=list)      # copy | aac | aac_at per mapped stream
     subtitle_modes: list[str] = field(default_factory=list)   # webvtt per sidecar
     sidecars: list[SubtitleSidecar] = field(default_factory=list)
+    embedded_subs: list[EmbeddedSubtitle] = field(default_factory=list)
     needs_tonemap: bool = False
     warnings: list[str] = field(default_factory=list)
     summary: str = ""

@@ -13,7 +13,9 @@ A stream is browser-safe when:
   Vorbis, MP3 and PCM are all either undecodable in a browser or illegal in MP4.
   HE-AAC (SBR) and HE-AACv2 (PS) are AAC but *not* LC, and are re-encoded.
 - Subtitles: nothing embedded in MP4 is displayable by a browser, so text tracks
-  are extracted to WebVTT sidecars and bitmap tracks are dropped.
+  are extracted to WebVTT sidecars and bitmap tracks are dropped. The optional
+  embed setting additionally writes a mov_text track for native players; it never
+  replaces a sidecar, because the sidecar is what browsers actually render.
 
 That yields exactly four strategies:
 
@@ -46,6 +48,22 @@ from .models import MediaInfo, StreamInfo
 AAC_LC_PROFILES = {"lc", "aac-lc", "aac lc", "low complexity"}
 TEXT_SUB_CODECS = {"subrip", "srt", "ass", "ssa", "webvtt", "mov_text", "text"}
 BITMAP_SUB_CODECS = {"hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle", "xsub"}
+
+# The only subtitle codec that may appear *inside* one of our MP4s, and the
+# codec the optional embed setting produces. Shared with validate.py for the
+# same reason MAX_KEYFRAME_GAP_S is: what the builder writes and what the
+# validator accepts must never drift apart.
+#
+# Measured against the alternatives, on real engines:
+#   mov_text (tx3g) — Chromium: 0 text tracks. Safari: track listed, 0 cues.
+#                     AVFoundation: 2 selectable legible options, playable.
+#   ttml     (stpp) — Chromium: 0 text tracks. AVFoundation: playable=false,
+#                     no legible options at all. Never embedded.
+#   webvtt   (wvtt) — the MP4 muxer rejects it outright ("codec not currently
+#                     supported in container"), even with -tag:s wvtt forced.
+# So embedding is native-player support only; browsers always use the sidecars.
+EMBED_SUB_CODEC = "mov_text"
+EMBEDDABLE_SUB_CODECS = {EMBED_SUB_CODEC}
 HDR_TRCS = {"smpte2084", "arib-std-b67"}
 SDR_420_8BIT = {"yuv420p", "yuvj420p"}
 WEB_SAFE_H264_PROFILES = {"constrained baseline", "baseline", "main", "high"}
@@ -119,6 +137,7 @@ class ConversionAnalysis:
 
     audio_summary: str = ""
     subtitle_summary: str = ""
+    embeds_subtitles: bool = False    # a mov_text track will be written as well
 
     decisions: list[TrackDecision] = field(default_factory=list)
     strategy: Strategy = Strategy.FULL
@@ -222,8 +241,14 @@ def container_name(container: str) -> str:
             "asf": "WMV", "flv": "FLV"}.get(first, first.upper())
 
 
-def analyze(media: MediaInfo, caps: Caps, force_software: bool = False) -> ConversionAnalysis:
-    """Decide the cheapest valid path. Pure — no I/O, no side effects."""
+def analyze(media: MediaInfo, caps: Caps, force_software: bool = False,
+            embed_subtitles: bool = False) -> ConversionAnalysis:
+    """Decide the cheapest valid path. Pure — no I/O, no side effects.
+
+    `embed_subtitles` only changes how a text subtitle track is *described* and
+    whether an extra mov_text copy is planned; the WebVTT sidecar is produced
+    either way, so browser output is unaffected.
+    """
     a = ConversionAnalysis(
         container=container_name(media.container),
         duration_s=media.duration_s,
@@ -312,10 +337,16 @@ def analyze(media: MediaInfo, caps: Caps, force_software: bool = False) -> Conve
             n_text += 1
             sub_parts.append(f"{name} [{s.language or 'und'}]")
             a.decisions.append(TrackDecision(
-                kind="subtitle", index=s.index, source=name, action="extract",
-                target="WebVTT sidecar (.vtt)",
-                reason="browsers cannot render subtitles embedded in MP4; "
-                       "<track> needs an external WebVTT file"))
+                kind="subtitle", index=s.index, source=name,
+                action="extract + embed" if embed_subtitles else "extract",
+                target=("WebVTT sidecar (.vtt) + embedded MP4 text track"
+                        if embed_subtitles else "WebVTT sidecar (.vtt)"),
+                reason=("browsers cannot render subtitles embedded in MP4, so "
+                        "<track> still uses the external WebVTT file; the "
+                        "embedded track is for QuickTime, iPhone and Apple TV"
+                        if embed_subtitles else
+                        "browsers cannot render subtitles embedded in MP4; "
+                        "<track> needs an external WebVTT file")))
         elif s.codec in BITMAP_SUB_CODECS:
             n_bitmap += 1
             a.decisions.append(TrackDecision(
@@ -328,6 +359,7 @@ def analyze(media: MediaInfo, caps: Caps, force_software: bool = False) -> Conve
     if n_bitmap:
         sub_parts.append(f"{n_bitmap} bitmap (skipped)")
     a.subtitle_summary = " · ".join(sub_parts) if sub_parts else "none"
+    a.embeds_subtitles = bool(embed_subtitles and n_text)
 
     # ---------------- strategy ----------------
     if a.video_action == "copy" and not any_audio_transcode:

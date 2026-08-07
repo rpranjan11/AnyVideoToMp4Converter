@@ -26,6 +26,11 @@ DEFAULTS = {
     # Off by default: an MP4 chapter track makes QuickTime/VLC skip buttons jump
     # between chapters instead of seeking. See command_builder docstring.
     "keep_chapters": False,
+    # Off by default. An embedded mov_text track is invisible to browsers
+    # (measured: 0 textTracks in Chromium, 0 cues in Safari), so it can never
+    # replace the WebVTT sidecars — it only adds native-player support in
+    # QuickTime/iOS/Apple TV. Leaving it off keeps the default output identical.
+    "embed_subtitles": False,
 }
 ALLOWED_CONCURRENCY = (1, 2, 4)
 
@@ -83,6 +88,11 @@ class Settings:
         with self._lock:
             return bool(self._data.get("keep_chapters", False))
 
+    @property
+    def embed_subtitles(self) -> bool:
+        with self._lock:
+            return bool(self._data.get("embed_subtitles", False))
+
     def set_concurrency(self, n: int) -> int:
         n = int(n)
         if n not in ALLOWED_CONCURRENCY:
@@ -91,6 +101,13 @@ class Settings:
             self._data["concurrency"] = n
             self._save()
         return n
+
+    def set_embed_subtitles(self, on: bool) -> bool:
+        on = bool(on)
+        with self._lock:
+            self._data["embed_subtitles"] = on
+            self._save()
+        return on
 
     def as_dict(self) -> dict:
         with self._lock:

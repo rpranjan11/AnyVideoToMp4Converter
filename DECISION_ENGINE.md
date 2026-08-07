@@ -22,7 +22,7 @@ Safari macOS/iOS, Android Chrome, Brave and other Chromium forks) can decode it.
 | --- | --- | --- |
 | **Video** | H.264 (AVC), profile Constrained Baseline / Baseline / Main / High, 8-bit 4:2:0, SDR, **keyframes ≤ 4 s apart** | HEVC, VP9, AV1, MPEG-4, ProRes, VC-1 — no browser decoder. High 10 / High 4:2:2 — no browser decodes 10-bit or 4:2:2 H.264. HDR (PQ/HLG) — must be tone-mapped. Sparse keyframes — see below |
 | **Audio** | AAC-LC, ≤ 5.1 channels, with a standard channel layout | AC-3, E-AC-3, DTS, TrueHD — no browser decoder. HE-AAC / HE-AACv2 — AAC but not LC. FLAC, Opus, Vorbis, MP3, PCM — either undecodable in a browser or illegal/unreliable in MP4. Unknown channel layout — AVFoundation hides the track and Safari plays silently |
-| **Subtitles** | *(nothing)* | Browsers cannot render any subtitle format embedded in MP4. Text tracks are extracted to WebVTT sidecars; bitmap tracks (PGS/VobSub) are images and cannot become WebVTT |
+| **Subtitles** | *(nothing)* | Browsers cannot render any subtitle format embedded in MP4. Text tracks are extracted to WebVTT sidecars; bitmap tracks (PGS/VobSub) are images and cannot become WebVTT. A `mov_text` track may optionally be embedded *as well* — see below |
 
 ### Why keyframe spacing decides whether video can be copied
 
@@ -41,6 +41,41 @@ cannot diverge again.
 The cost is real and deliberate: such a file is re-encoded rather than remuxed,
 turning a minute of work into an encode. The alternative — shipping a file that
 only seeks in 10-second jumps — fails the application's stated purpose.
+
+### Why subtitles cannot be embedded *instead of* extracted
+
+The MP4 container accepts exactly two subtitle codecs from our ffmpeg build:
+`mov_text` (tx3g) and `ttml` (stpp). `webvtt` is rejected outright — "codec not
+currently supported in container" — even with `-tag:s wvtt` forced. So the one
+in-band format browsers have any notion of cannot be written at all.
+
+What the two writable formats actually do, measured on real engines with the
+files served over HTTP:
+
+| Embedded as | Chromium 148 | Safari 26.5 | AVFoundation (QuickTime, iOS, tvOS) |
+| --- | --- | --- | --- |
+| `mov_text` / tx3g | 0 text tracks | track listed, **0 cues**, nothing rendered | 2 legible options, `playable=true` |
+| `ttml` / stpp | 0 text tracks | 0 text tracks | track present, **`playable=false`**, no legible options |
+| `.vtt` sidecar + `<track>` | 1 track, cues render | 1 track, cues render | — (external file) |
+
+That is the whole rationale for the optional `embed_subtitles` setting: a
+`mov_text` track is genuinely useful in Apple's media stack and completely inert
+in browsers, so it can only ever be **additive**. The sidecars are written
+identically with the setting on or off — byte-for-byte, asserted in the test
+suite — and an output carrying both renders exactly one subtitle line in
+Chromium and Safari, from the sidecar. TTML is never written: it is invisible to
+browsers *and* unplayable in AVFoundation, which is strictly worse than nothing.
+
+Because a `sbtl` track is an ordinary media track (unlike the QuickTime chapter
+`text` track that once inflated a 300 s clip to a reported 1811 s), adding it
+changes nothing measurable: duration, seek accuracy, `moov` placement and
+keyframe spacing are identical with and without it.
+
+The validator enforces the same allowlist the builder writes to
+(`EMBEDDABLE_SUB_CODECS` in `analysis.py`, shared exactly as
+`MAX_KEYFRAME_GAP_S` is): any embedded subtitle codec other than `mov_text` is a
+validation failure. That is a tightening — before this rule the validator
+ignored subtitle tracks entirely, so a `stpp` track would have shipped clean.
 
 Three of these rules were written from measurements, not specifications:
 

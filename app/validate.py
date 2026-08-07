@@ -15,7 +15,9 @@ import subprocess
 from dataclasses import dataclass, field
 from typing import Optional
 
-from .analysis import MAX_KEYFRAME_GAP_S, WEB_SAFE_H264_PROFILES, is_aac_lc
+from .analysis import (
+    EMBEDDABLE_SUB_CODECS, MAX_KEYFRAME_GAP_S, WEB_SAFE_H264_PROFILES, is_aac_lc,
+)
 from .models import MediaInfo, StreamInfo
 
 log = logging.getLogger("avc")
@@ -45,6 +47,9 @@ class ValidationResult:
     keyframes_seen: int = 0
     max_keyframe_gap_s: Optional[float] = None
     seekable: bool = False
+    # Languages of the mov_text tracks found inside the MP4, in track order.
+    # Empty unless the embed_subtitles setting was on for this conversion.
+    embedded_sub_langs: list[str] = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
@@ -55,7 +60,7 @@ class ValidationResult:
         aud = ", ".join(sorted(set(self.audio_codecs))) or "no audio"
         gap = (f"keyframe every {self.max_keyframe_gap_s:.1f}s"
                if self.max_keyframe_gap_s is not None else "keyframe index present")
-        return [
+        lines = [
             (self.ok, "Browser compatible"),
             (self.faststart, "Fast start (moov at front)"),
             (self.seekable, f"Seeking verified — {gap}"),
@@ -65,6 +70,15 @@ class ValidationResult:
              f"Audio: {aud}"),
             (self.faststart and self.ok, "Progressive download ready"),
         ]
+        # Named for what it is. Browsers ignore this track entirely — the WebVTT
+        # sidecars listed separately on the card are what they render — so the
+        # line must not read as a browser-subtitle capability.
+        if self.embedded_sub_langs:
+            n = len(self.embedded_sub_langs)
+            langs = ", ".join(self.embedded_sub_langs)
+            lines.append((True, f"Embedded subtitles for native players: "
+                                f"{n} MP4 text track{'s' if n > 1 else ''} ({langs})"))
+        return lines
 
 
 def _moov_before_mdat(path: str) -> Optional[bool]:
@@ -245,6 +259,25 @@ def validate_output(
             res.problems.append(
                 f"audio track {i + 1} has no channel layout — Safari/iOS would "
                 "drop this track and play the file silently"
+            )
+
+    # ---- embedded subtitles ----
+    # Only mov_text may live inside one of our MP4s. Anything else here is a
+    # track no native player can use — TTML/stpp probes cleanly but AVFoundation
+    # reports playable=false and offers no legible option at all — so it is
+    # rejected rather than silently shipped. Browsers are unaffected either way;
+    # they render the WebVTT sidecars.
+    subs = [s for s in streams if s.get("codec_type") == "subtitle"]
+    for i, s in enumerate(subs):
+        codec = (s.get("codec_name") or "").strip().lower()
+        if codec in EMBEDDABLE_SUB_CODECS:
+            lang = ((s.get("tags") or {}).get("language") or "und").strip() or "und"
+            res.embedded_sub_langs.append(lang)
+        else:
+            res.problems.append(
+                f"embedded subtitle track {i + 1} is '{codec or 'unknown'}', "
+                f"which native players cannot use (only "
+                f"{'/'.join(sorted(EMBEDDABLE_SUB_CODECS))} may be embedded)"
             )
 
     # ---- container hygiene ----

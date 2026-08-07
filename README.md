@@ -26,7 +26,7 @@ Anything the bundled FFmpeg can read, including:
 | **Containers** | MKV, MP4, M4V, MOV, AVI, WMV, WebM, FLV, TS, M2TS, MPEG, VOB, 3GP, OGV |
 | **Video** | HEVC/H.265, H.264, VP9, VP8, AV1, MPEG-2/4, ProRes, VC-1 — 8-bit and 10-bit, SDR and HDR (PQ/HLG) |
 | **Audio** | AAC (LC/HE), AC-3, E-AC-3 (incl. Atmos), DTS, TrueHD, MP3, Opus, Vorbis, FLAC, ALAC, PCM |
-| **Subtitles** | SRT, ASS/SSA, WebVTT, `mov_text` → converted to WebVTT sidecars. PGS/VobSub are images and are skipped |
+| **Subtitles** | SRT, ASS/SSA, WebVTT, `mov_text` → converted to WebVTT sidecars, and optionally also embedded as `mov_text` for native players. PGS/VobSub are images and are skipped |
 
 Output is always the same: **MP4 · H.264 · AAC-LC · fast-start**.
 
@@ -40,7 +40,7 @@ Every output is checked against these rules, and any file that fails is **reject
 | Video | H.264 (AVC), High profile, 8-bit 4:2:0 | The only combination every target browser decodes, in hardware |
 | Audio | AAC-LC, up to 5.1 | Browsers cannot decode AC-3, E-AC-3, DTS or TrueHD — those are always converted |
 | Keyframes | every ~2 seconds | Browsers can only seek to a keyframe; this is what makes scrubbing feel instant |
-| Subtitles | sidecar `.vtt` files | WebVTT is the only subtitle format `<video>` can display, via `<track>` |
+| Subtitles | sidecar `.vtt` files | WebVTT is the only subtitle format `<video>` can display, via `<track>`. An optional `mov_text` track may also be embedded — for native players only; browsers ignore it |
 | Chapters | not written | An MP4 chapter track hijacks player skip buttons and can corrupt reported duration |
 
 Verified in Chrome, Edge, Firefox, Safari (macOS), Safari (iOS) and Android Chrome.
@@ -123,6 +123,19 @@ Reproduce with `tools/benchmark_encoders.py` and `tools/benchmark_concurrency.py
 - **Start**: run the queue; pick 1 / 2 / 4 parallel conversions in the toolbar.
 - **Per file**: Pause / Resume / Cancel while converting, Retry after an error, Open or Reveal the finished MP4, drag the handle to reorder.
 - Any `.vtt` subtitle files produced are listed on the file's card and written next to the MP4.
+- **Also embed subtitles for Apple/native players** (toolbar, off by default) additionally writes a subtitle track *inside* the MP4 so QuickTime, iPhone, iPad and Apple TV show it in their own subtitle menu. Browser playback is unaffected — it always uses the generated WebVTT files. See [Embedded subtitles](#-embedded-subtitles-optional).
+
+## 💬 Embedded subtitles (optional)
+
+Browsers do **not** render subtitles embedded in an MP4. Measured on real engines:
+
+| Where the subtitles live | Chromium | Safari | QuickTime / iPhone / Apple TV |
+| --- | --- | --- | --- |
+| `mov_text` track inside the MP4 | 0 text tracks | track listed, **0 cues** | ✅ selectable subtitle track |
+| TTML (`stpp`) track inside the MP4 | 0 text tracks | 0 text tracks | ❌ `playable=false` |
+| WebVTT `<track>` sidecar (**default**) | ✅ renders | ✅ renders | — (external file) |
+
+So the browser guarantee never changes: **MP4 + external WebVTT `<track>`**. Turning the setting on *adds* a `mov_text` track for native players and keeps every `.vtt` file exactly as it was — an output carrying both renders one subtitle line in Chromium and Safari, from the sidecar. Bitmap subtitles (PGS/VobSub) are still skipped; they are images. TTML is never written.
 
 ## ⚙️ Advanced settings
 
@@ -131,6 +144,7 @@ Reproduce with `tools/benchmark_encoders.py` and `tools/benchmark_concurrency.py
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `concurrency` | `2` | Files converted in parallel (1, 2 or 4). Also in the toolbar. |
+| `embed_subtitles` | `false` | Also write text subtitles into the MP4 as `mov_text` for native players. Also in the toolbar. **Off by default:** it changes nothing for browsers, which always use the WebVTT sidecars, so it is opt-in for people who want one self-contained file for QuickTime/iOS. |
 | `keep_chapters` | `false` | Write source chapter markers into the MP4. **Off by default:** ffmpeg stores them as a QuickTime chapter *track*, which makes QuickTime/VLC skip buttons jump between chapters instead of seeking, and whose track duration is taken from the source's chapter range — a 300s conversion produced a chapter track claiming 1811s, and AVFoundation then reported the whole movie as 1811s. |
 
 ## 🧪 Development

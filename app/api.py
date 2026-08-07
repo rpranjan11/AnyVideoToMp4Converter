@@ -50,6 +50,11 @@ class Api:
     def set_concurrency(self, n):
         return self._manager.set_concurrency(int(n))
 
+    def set_embed_subtitles(self, on):
+        """Also write a mov_text track into the MP4 for native players. Browser
+        playback is unaffected — it always uses the generated WebVTT files."""
+        return self._manager.set_embed_subtitles(bool(on))
+
     def reorder(self, ids):
         if isinstance(ids, list):
             self._manager.reorder([str(i) for i in ids])

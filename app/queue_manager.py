@@ -232,6 +232,16 @@ class QueueManager:
         log.info("concurrency set to %d", n)
         return n
 
+    def set_embed_subtitles(self, on: bool) -> bool:
+        """Takes effect for jobs started from now on; a running job keeps the
+        command it was launched with."""
+        on = self._settings.set_embed_subtitles(on)
+        with self._cond:
+            self._queue_dirty = True
+            self._cond.notify_all()
+        log.info("embed subtitles set to %s", on)
+        return on
+
     def reorder(self, ids: list[str]):
         with self._lock:
             if set(ids) == set(self._order):
@@ -395,11 +405,14 @@ class QueueManager:
         job.dest = resolve_destination(job.path, self._reserved_dests(job.id))
         job.temp = temp_for(job.dest, job.id)
         try:
+            embed_subs = self._settings.embed_subtitles
             job.plan = build_command(
                 job.media, self._caps, self._binaries.ffmpeg, job.temp,
                 force_software=job.force_sw,
                 keep_chapters=self._settings.keep_chapters,
-                analysis=analyze(job.media, self._caps, force_software=job.force_sw),
+                embed_subtitles=embed_subs,
+                analysis=analyze(job.media, self._caps, force_software=job.force_sw,
+                                 embed_subtitles=embed_subs),
             )
         except BuildError as e:
             job.state = JobState.ERROR
@@ -799,6 +812,11 @@ class QueueManager:
         # unconditionally so a retry visibly clears the previous result.
         d["size_out"] = j.size_out
         d["vtt_files"] = [os.path.basename(p) for p in j.vtt_files]
+        # Read back from the validated output, not from the plan, so the card
+        # states what the file actually contains. Cleared by a retry along with
+        # the report itself.
+        d["embedded_subs"] = (list(getattr(j.report, "embedded_sub_langs", []))
+                              if j.report is not None else [])
 
         # The fields below are sent only when they change, because progress ticks
         # re-dirty a job several times a second and these are the expensive parts
@@ -912,6 +930,7 @@ class QueueManager:
         return {
             "running": self._running,
             "concurrency": self._settings.concurrency,
+            "embed_subtitles": self._settings.embed_subtitles,
             "counts": counts,
             "total": total,
             "done": done,

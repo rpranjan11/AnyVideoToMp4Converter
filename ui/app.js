@@ -8,7 +8,7 @@
 const jobs = new Map();      // id -> job data (merged)
 const nodes = new Map();     // id -> cached element refs
 let order = [];
-let queue = { running: false, concurrency: 2, total: 0, done: 0 };
+let queue = { running: false, concurrency: 2, embed_subtitles: false, total: 0, done: 0 };
 let demoMode = false;
 
 const $ = (sel, el) => (el || document).querySelector(sel);
@@ -18,6 +18,7 @@ const overallEl = $("#overall");
 const overallFill = $("#overall-fill");
 const overallText = $("#overall-text");
 const startBtn = $("#start-btn");
+const embedSubsBox = $("#embed-subs");
 const dropOverlay = $("#drop-overlay");
 const cardTpl = $("#card-tpl");
 
@@ -57,6 +58,8 @@ window.__avc = {
       if (payload.caps) window.__avcCaps = payload.caps;
       if (payload.settings && payload.settings.concurrency)
         queue.concurrency = payload.settings.concurrency;
+      if (payload.settings && payload.settings.embed_subtitles !== undefined)
+        queue.embed_subtitles = !!payload.settings.embed_subtitles;
     }
     if (payload.removed) {
       for (const id of payload.removed) {
@@ -261,7 +264,7 @@ function patchCard(n, j) {
   // 5Hz, and re-creating these nodes every tick made old warnings visibly
   // re-appear over and over (and flicker) during and after a pause.
   const warns = j.warnings || [];
-  const warnKey = warns.join(" ");
+  const warnKey = warns.join(" ");
   if (warnKey !== n._warnKey) {
     n._warnKey = warnKey;
     n.warnings.hidden = warns.length === 0;
@@ -273,7 +276,7 @@ function patchCard(n, j) {
     }
   }
 
-  const errKey = j.error ? `${j.error.message} ${j.error.detail || ""}` : "";
+  const errKey = j.error ? `${j.error.message} ${j.error.detail || ""}` : "";
   if (errKey !== n._errKey) {
     n._errKey = errKey;
     n.errbox.hidden = !j.error;
@@ -283,14 +286,31 @@ function patchCard(n, j) {
     }
   }
 
+  // Two different things, never conflated: the .vtt files are what browsers
+  // render via <track>; an embedded track is only ever seen by native players.
   const vtts = j.vtt_files || [];
-  const vttKey = vtts.join(" ");
-  if (vttKey !== n._vttKey) {
-    n._vttKey = vttKey;
-    n.subs.hidden = vtts.length === 0;
-    n.subs.textContent = vtts.length
-      ? `⤷ ${vtts.length} WebVTT subtitle file${vtts.length > 1 ? "s" : ""}: ${vtts.join(", ")}`
-      : "";
+  const embedded = j.embedded_subs || [];
+  const subsKey = vtts.join(" ") + "|" + embedded.join(" ");
+  if (subsKey !== n._subsKey) {
+    n._subsKey = subsKey;
+    n.subs.hidden = vtts.length === 0 && embedded.length === 0;
+    n.subs.textContent = "";
+    if (vtts.length) {
+      const row = document.createElement("div");
+      row.textContent =
+        `⤷ ${vtts.length} WebVTT subtitle file${vtts.length > 1 ? "s" : ""}` +
+        ` for browser playback: ${vtts.join(", ")}`;
+      n.subs.appendChild(row);
+    }
+    if (embedded.length) {
+      const row = document.createElement("div");
+      row.className = "subs-native";
+      row.textContent =
+        `⤷ ${embedded.length} subtitle track${embedded.length > 1 ? "s" : ""}` +
+        ` embedded for Apple/native players (${embedded.join(", ")})` +
+        ` — browsers use the WebVTT files above`;
+      n.subs.appendChild(row);
+    }
   }
 }
 
@@ -299,6 +319,10 @@ function renderToolbar() {
   startBtn.classList.toggle("primary", !queue.running && order.length > 0);
   for (const b of document.querySelectorAll("#concurrency-seg button")) {
     b.classList.toggle("active", Number(b.dataset.concurrency) === queue.concurrency);
+  }
+  // Only write when it differs, so a 5Hz push never fights the user mid-click.
+  if (embedSubsBox && embedSubsBox.checked !== !!queue.embed_subtitles) {
+    embedSubsBox.checked = !!queue.embed_subtitles;
   }
 }
 
@@ -346,6 +370,13 @@ document.addEventListener("click", (e) => {
   const seg = e.target.closest("[data-concurrency]");
   if (seg && api()) api().set_concurrency(Number(seg.dataset.concurrency));
 });
+
+if (embedSubsBox) {
+  embedSubsBox.addEventListener("change", () => {
+    queue.embed_subtitles = embedSubsBox.checked;   // optimistic; Python echoes back
+    if (api()) api().set_embed_subtitles(embedSubsBox.checked);
+  });
+}
 
 /* ---------------- file drag & drop ----------------
  * The real drop handling lives in Python (that's how pywebview exposes full
@@ -500,6 +531,7 @@ setTimeout(() => {
                     strategy_label: "Remux only — copy video and audio",
                     encoder: "", speed_note: "stream copy — completes at disk speed" }),
                   vtt_files: ["sample c.eng.vtt", "sample c.fra.vtt"],
+                  embedded_subs: ["eng", "fra"],
                   report: [
                     { ok: true, text: "Browser compatible" },
                     { ok: true, text: "Fast start (moov at front)" },
@@ -507,6 +539,7 @@ setTimeout(() => {
                     { ok: true, text: "H.264 High" },
                     { ok: true, text: "Audio: AAC-LC" },
                     { ok: true, text: "Progressive download ready" },
+                    { ok: true, text: "Embedded subtitles for native players: 2 MP4 text tracks (eng, fra)" },
                   ],
                   warnings: [] }),
       demo("d", { state: "error", state_text: "Error", can_retry: true, can_remove: true,
@@ -516,7 +549,8 @@ setTimeout(() => {
                            detail: "[matroska,webm] Format detected only with low score.\nInvalid data found when processing input" } }),
       demo("e", {}),
     ]),
-    queue: { running: true, concurrency: 2, total: 5, done: 1, active: 2,
+    queue: { running: true, concurrency: 2, embed_subtitles: true,
+             total: 5, done: 1, active: 2,
              overall_percent: 43, overall_eta_s: 1180 },
   };
   window.__avc.onPush(payload);

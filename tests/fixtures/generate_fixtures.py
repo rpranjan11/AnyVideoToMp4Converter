@@ -91,6 +91,33 @@ def gen_hevc10_subs():
     return out
 
 
+def gen_multisub():
+    """H.264 + AAC-LC + two language-tagged SRT tracks, in MKV.
+
+    Browser-ready streams on purpose: it remuxes, so a test can compare the
+    embed-on and embed-off outputs without an encoder in the way. Non-ASCII text
+    is deliberate — tx3g must carry it intact.
+    """
+    out = _p("multisub.mkv")
+    if not os.path.exists(out):
+        en = _p("_multisub_en.srt")
+        with open(en, "w", encoding="utf-8") as f:
+            f.write("1\n00:00:01,000 --> 00:00:04,000\nHello in English\n\n"
+                    "2\n00:00:05,000 --> 00:00:07,000\nAccents: café naïve\n")
+        es = _p("_multisub_es.srt")
+        with open(es, "w", encoding="utf-8") as f:
+            f.write("1\n00:00:01,500 --> 00:00:04,500\nHola en español\n")
+        _run([*_testsrc(8), *_sine(8), "-i", en, "-i", es,
+              "-map", "0:v", "-map", "1:a", "-map", "2:s", "-map", "3:s",
+              "-c:v", "libx264", "-preset", "ultrafast", "-crf", "28",
+              "-pix_fmt", "yuv420p", "-g", "60",
+              "-c:a", "aac", "-profile:a", "aac_low", "-ch_layout:a", "stereo",
+              "-c:s", "srt",
+              "-metadata:s:s:0", "language=eng", "-metadata:s:s:1", "language=spa",
+              out])
+    return out
+
+
 def gen_vp9():
     out = _p("vp9opus.webm")
     if not os.path.exists(out):
@@ -213,6 +240,7 @@ def ensure_all() -> dict:
         "h264aac": gen_h264aac(),
         "corrupt": gen_corrupt(),
         "hevc10_subs": gen_hevc10_subs(),
+        "multisub": gen_multisub(),
         "vp9": gen_vp9(),
         "prores": gen_prores(),
         "multiaudio": gen_multiaudio(),

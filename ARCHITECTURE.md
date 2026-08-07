@@ -90,9 +90,16 @@ ffmpeg -hide_banner -nostdin -loglevel error -nostats -y -progress pipe:1 \
        -map 0:<v> -map 0:<a…> -map_metadata 0 -map_chapters -1 \
        <video: -c:v copy | h264_videotoolbox … | libx264 …> \
        <audio: -c:a:N copy | aac_at | aac -profile:a:N aac_low -ch_layout:a:N …> \
+       [-map 0:<s> -c:s:N mov_text -metadata:s:s:N language=<lang>]  # embed_subtitles only
        -movflags +faststart -f mp4 TEMP.mp4 \
        -map 0:<s> -c:s webvtt -f webvtt TEMP.<lang>.vtt        # repeated per track
 ```
+
+The optional embed block sits **before** `TEMP.mp4` because ffmpeg binds output
+options to the next output file named; emitted after it, the flags would land on
+a WebVTT sidecar output instead. It rides the same invocation, so embedding
+costs no extra demux — and the sidecar arguments after `TEMP.mp4` are unchanged
+either way, which is what keeps browser output identical.
 
 Output is written to a hidden temp file **in the destination directory** so the
 final publish is an atomic same-volume `rename`.

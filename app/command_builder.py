@@ -27,12 +27,22 @@ Audio — always AAC-LC:
 - Channel layouts above 5.1 are downmixed to 5.1; browser multichannel support
   beyond that is unreliable.
 
-Subtitles — WebVTT sidecars:
-- Browsers cannot render MP4-embedded subtitles (mov_text), so embedding them is
-  dead weight. Text subtitles are written as sidecar .vtt files in the same
-  ffmpeg pass (no second demux of a 20GB file) for use with <track>.
+Subtitles — WebVTT sidecars, always:
+- Browsers cannot render subtitles embedded in a progressive MP4. Measured:
+  Chromium exposes 0 textTracks for a mov_text (tx3g) track and 0 for TTML
+  (stpp); Safari lists a tx3g track but hands JavaScript 0 cues. The browser
+  path is therefore always an external .vtt file used with <track>, written in
+  the same ffmpeg pass (no second demux of a 20GB file).
 - Bitmap subtitles (PGS/VobSub) are images and cannot become WebVTT; they are
   skipped with a warning.
+- Optionally (embed_subtitles), a mov_text track is *also* written into the MP4.
+  That track is for native players only — AVFoundation exposes it as a real
+  selectable subtitle option, so QuickTime, iPhone and Apple TV can show it —
+  and it never replaces a sidecar. It is inert in browsers: an output carrying
+  both renders exactly one subtitle line, from the sidecar, in Chromium and
+  Safari alike. TTML/stpp is never written (invisible to browsers *and*
+  playable=false in AVFoundation) and WebVTT-in-MP4 is not writable at all: the
+  muxer rejects it, even with -tag:s wvtt forced.
 
 Container:
 - +faststart puts moov before mdat so playback and seeking start before the file
@@ -50,11 +60,13 @@ from __future__ import annotations
 import os
 
 from .analysis import (
-    BITMAP_SUB_CODECS, MAX_AUDIO_CHANNELS, SDR_420_8BIT, TEXT_SUB_CODECS,
-    ConversionAnalysis, analyze,
+    BITMAP_SUB_CODECS, EMBED_SUB_CODEC, MAX_AUDIO_CHANNELS, SDR_420_8BIT,
+    TEXT_SUB_CODECS, ConversionAnalysis, analyze,
 )
 from .ffmpeg_locator import Caps
-from .models import ConversionPlan, MediaInfo, StreamInfo, SubtitleSidecar
+from .models import (
+    ConversionPlan, EmbeddedSubtitle, MediaInfo, StreamInfo, SubtitleSidecar,
+)
 
 # ffmpeg-recognized values we pass through as color metadata on encode
 _SAFE_PRIMARIES = {"bt709", "bt470m", "bt470bg", "smpte170m", "smpte240m", "bt2020"}
@@ -138,6 +150,7 @@ def build_command(
     force_software: bool = False,
     keep_chapters: bool = False,
     write_vtt: bool = True,
+    embed_subtitles: bool = False,
     analysis: ConversionAnalysis | None = None,
 ) -> ConversionPlan:
     """Emit ffmpeg argv for the strategy chosen by the decision engine.
@@ -145,6 +158,10 @@ def build_command(
     All "should this stream be copied or converted?" logic lives in analysis.py;
     this function only turns those decisions into flags, so the command can never
     disagree with what the UI told the user it would do.
+
+    `embed_subtitles` adds a mov_text track to the MP4 for native players. It is
+    purely additive: the WebVTT sidecars, which are what browsers render, are
+    written exactly as they are with the setting off.
     """
     v = media.video_stream
     if v is None:
@@ -260,12 +277,10 @@ def build_command(
     if not audio:
         warnings.append("source has no audio track")
 
-    argv += ["-movflags", "+faststart", "-f", "mp4", temp_dest]
-
-    # ---------------- WebVTT sidecar outputs ----------------
-    # Extra outputs in the SAME command: the input is demuxed once, so this costs
-    # nothing extra even on a 20GB file.
-    sidecars: list[SubtitleSidecar] = []
+    # ---------------- subtitle classification ----------------
+    # Done before the main output is closed: an embedded track is an option *on
+    # that output*, and ffmpeg requires every output option to precede the output
+    # filename.
     skipped_bitmap = 0
     skipped_other = 0
     text_subs = []
@@ -277,6 +292,31 @@ def build_command(
         else:
             skipped_other += 1
 
+    # ---------------- optional embedded mov_text tracks ----------------
+    # Native-player support only. Browsers never see these (Chromium reports zero
+    # text tracks; Safari lists the track but hands JavaScript zero cues), which
+    # is exactly why the WebVTT sidecars below are still written unconditionally.
+    embedded_subs: list[EmbeddedSubtitle] = []
+    if embed_subtitles:
+        for out_idx, s in enumerate(text_subs):
+            lang = (s.language or "und").strip() or "und"
+            argv += ["-map", f"0:{s.index}",
+                     f"-c:s:{out_idx}", EMBED_SUB_CODEC,
+                     # -map_metadata carries most tags, but the language is what
+                     # a native player's subtitle menu is labelled with, so pin
+                     # it explicitly rather than relying on the copy.
+                     f"-metadata:s:s:{out_idx}", f"language={lang}"]
+            embedded_subs.append(EmbeddedSubtitle(
+                index=out_idx, source_index=s.index, language=lang,
+                codec=EMBED_SUB_CODEC,
+            ))
+
+    argv += ["-movflags", "+faststart", "-f", "mp4", temp_dest]
+
+    # ---------------- WebVTT sidecar outputs ----------------
+    # Extra outputs in the SAME command: the input is demuxed once, so this costs
+    # nothing extra even on a 20GB file.
+    sidecars: list[SubtitleSidecar] = []
     if write_vtt:
         seen_lang: dict[str, int] = {}
         for i, s in enumerate(text_subs):
@@ -289,7 +329,7 @@ def build_command(
                 temp=temp_vtt, dest="", language=lang,
                 index=i, occurrence=occurrence, is_default=s.is_default,
             ))
-    elif text_subs:
+    elif text_subs and not embedded_subs:
         skipped_other += len(text_subs)
 
     if skipped_bitmap:
@@ -306,14 +346,17 @@ def build_command(
         audio_modes=audio_modes,
         subtitle_modes=["webvtt"] * len(sidecars),
         sidecars=sidecars,
+        embedded_subs=embedded_subs,
         needs_tonemap=needs_tonemap,
         warnings=warnings,
-        summary=_summary(video_mode, needs_tonemap, audio_modes, len(sidecars)),
+        summary=_summary(video_mode, needs_tonemap, audio_modes,
+                         len(sidecars), len(embedded_subs)),
         analysis=plan_analysis,
     )
 
 
-def _summary(video_mode: str, tonemap: bool, audio_modes: list[str], n_vtt: int) -> str:
+def _summary(video_mode: str, tonemap: bool, audio_modes: list[str], n_vtt: int,
+             n_embedded: int = 0) -> str:
     if video_mode == "copy":
         parts = ["Remux video"]
     elif video_mode == "vt":
@@ -332,4 +375,7 @@ def _summary(video_mode: str, tonemap: bool, audio_modes: list[str], n_vtt: int)
             parts.append(f"copy {copied}, {n - copied} → AAC-LC")
     if n_vtt:
         parts.append(f"{n_vtt} WebVTT subtitle{'s' if n_vtt > 1 else ''}")
+    if n_embedded:
+        parts.append(f"+{n_embedded} embedded subtitle track"
+                     f"{'s' if n_embedded > 1 else ''}")
     return " · ".join(parts)
